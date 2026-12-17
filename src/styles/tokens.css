@@ -1,0 +1,25 @@
+:root {
+  --canvas: #E6EBE9;
+  --surface: #F6F8F7;
+  --ink: #16201F;
+  --muted: #4A5856;
+  --rupture: #B3261E;
+  --probe: #855400;
+  --sealed: #0B6B4B;
+  --survey: #2253A8;
+  --rule: rgba(22, 32, 31, 0.14);
+  --surface-alt: #ECF0EE;
+}
+
+.dark {
+  --canvas: #142120;
+  --surface: #1C2C2A;
+  --ink: #E6EBE9;
+  --muted: #A3B3B0;
+  --rupture: #FF8A80;
+  --probe: #E5B45A;
+  --sealed: #5FD3A6;
+  --survey: #8AB4F8;
+  --rule: rgba(230, 235, 233, 0.16);
+  --surface-alt: #182725;
+}

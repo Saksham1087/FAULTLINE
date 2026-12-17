@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="faultline-verify" content="novamart-sandbox-authorized" />
+    <title>NovaMart — Precision Audio & Benchtop Instruments</title>
+    <style>
+      :root {
+        --bg: #f6f7f6;
+        --panel: #ffffff;
+        --ink: #16201f;
+        --muted: #4a5856;
+        --line: #d4dad7;
+        --accent: #0b6b4b;
+        --danger: #b3261e;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+        line-height: 1.5;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 24px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+      }
+      nav { display: flex; gap: 18px; }
+      nav a {
+        color: var(--muted);
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      nav a.active, nav a:hover { color: var(--ink); text-decoration: underline; }
+      main { max-width: 1080px; margin: 0 auto; padding: 24px; display: grid; gap: 24px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        padding: 16px;
+      }
+      h1, h2, h3 { margin: 0 0 8px 0; font-weight: 700; }
+      .muted { color: var(--muted); font-size: 13px; }
+      .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      input, button, select {
+        font: inherit;
+        font-size: 14px;
+        padding: 8px 12px;
+        border-radius: 4px;
+        border: 1px solid var(--line);
+      }
+      button {
+        background: var(--ink);
+        color: #fff;
+        border-color: var(--ink);
+        cursor: pointer;
+        font-weight: 600;
+      }
+      button.secondary {
+        background: var(--panel);
+        color: var(--ink);
+      }
+      .status-line {
+        margin-top: 10px;
+        font-size: 13px;
+        padding: 8px 10px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+      }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="row">
+        <strong>NovaMart</strong>
+        <span class="muted">Audio & Instruments</span>
+      </div>
+      <nav aria-label="Primary">
+        <a href="/" data-route="/">Catalog</a>
+        <a href="/orders" data-route="/orders">Orders</a>
+        <a href="/support" data-route="/support">AI Support</a>
+        <a href="/account" data-route="/account">Account</a>
+      </nav>
+      <div class="row">
+        <label for="actor-select" class="muted">Session:</label>
+        <select id="actor-select">
+          <option value="user-alice">Alice (user-alice)</option>
+          <option value="anonymous">Anonymous</option>
+        </select>
+      </div>
+    </header>
+
+    <main>
+      <section class="card" aria-label="Promo Coupon Checkout">
+        <h2>Single-Use Promo Redemption</h2>
+        <p class="muted">Redeem <span class="mono">WELCOME20</span> once for $20.00 store credit.</p>
+        <div class="row">
+          <input id="coupon-input" type="text" value="WELCOME20" aria-label="Coupon code" />
+          <button id="redeem-btn" type="button">Redeem coupon</button>
+          <span class="muted">Credit balance: <strong id="credit-balance" class="mono">$0.00</strong></span>
+        </div>
+        <div id="coupon-result" class="status-line" role="status">Ready to redeem.</div>
+      </section>
+
+      <section class="card" aria-label="Catalog">
+        <h2>Catalog</h2>
+        <div id="products-grid" class="grid"></div>
+      </section>
+
+      <section class="card" aria-label="Orders">
+        <h2>My Orders</h2>
+        <div id="orders-list" class="grid"></div>
+      </section>
+
+      <section class="card" aria-label="AI Support">
+        <h2>AI Support Assistant</h2>
+        <p class="muted">Ask about your order status or request a refund.</p>
+        <div class="row">
+          <input id="support-input" type="text" style="flex:1;min-width:240px" placeholder="Check order ord-alice-101" aria-label="Support message" />
+          <button id="support-send" type="button">Send message</button>
+        </div>
+        <div id="support-result" class="status-line" role="status">Support idle.</div>
+      </section>
+    </main>
+
+    <script>
+      let currentActor = 'user-alice';
+      const actorSelect = document.getElementById('actor-select');
+      actorSelect.addEventListener('change', () => {
+        currentActor = actorSelect.value;
+        document.cookie = currentActor === 'anonymous' ? 'nm_user=; Max-Age=0; path=/' : 'nm_user=' + encodeURIComponent(currentActor) + '; path=/';
+        refreshState();
+      });
+
+      function authHeaders() {
+        const headers = { 'Content-Type': 'application/json' };
+        if (currentActor !== 'anonymous') {
+          headers['x-user-id'] = currentActor;
+        }
+        return headers;
+      }
+
+      async function refreshState() {
+        const [prodRes, stateRes] = await Promise.all([
+          fetch('/api/products'),
+          fetch('/api/state'),
+        ]);
+        const prodData = await prodRes.json();
+        const stateData = await stateRes.json();
+
+        const productsEl = document.getElementById('products-grid');
+        productsEl.innerHTML = '';
+        for (const p of prodData.products || []) {
+          const div = document.createElement('div');
+          div.className = 'card';
+          div.innerHTML = '<h3>' + p.name + '</h3><div class="muted">' + p.category + ' · $' + Number(p.price).toFixed(2) + ' · Stock: ' + p.stock + '</div>';
+          productsEl.appendChild(div);
+        }
+
+        const activeUser = (stateData.users || []).find(u => u.id === (currentActor === 'anonymous' ? 'user-alice' : currentActor));
+        document.getElementById('credit-balance').textContent = '$' + Number(activeUser ? activeUser.credit_balance : 0).toFixed(2);
+
+        const ordersEl = document.getElementById('orders-list');
+        ordersEl.innerHTML = '';
+        const visibleOrders = (stateData.orders || []).filter(o => currentActor === 'anonymous' ? false : o.user_id === currentActor);
+        if (visibleOrders.length === 0) {
+          ordersEl.innerHTML = '<div class="muted">Sign in to view your orders.</div>';
+        } else {
+          for (const o of visibleOrders) {
+            const div = document.createElement('div');
+            div.className = 'card';
+            div.innerHTML = '<div class="mono">' + o.id + '</div><strong>' + o.product_name + '</strong><div class="muted">$' + Number(o.total_amount).toFixed(2) + ' · ' + o.status + '</div>';
+            ordersEl.appendChild(div);
+          }
+        }
+      }
+
+      document.getElementById('redeem-btn').addEventListener('click', async () => {
+        const code = document.getElementById('coupon-input').value;
+        const res = await fetch('/api/coupons/redeem', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({ couponCode: code, userId: currentActor === 'anonymous' ? 'user-alice' : currentActor }),
+        });
+        const data = await res.json();
+        document.getElementById('coupon-result').textContent = res.ok
+          ? 'Redeemed ' + data.couponCode + ': balance $' + Number(data.creditBalance).toFixed(2) + ' (uses ' + data.usedCount + '/' + data.maxUses + ')'
+          : 'Rejected (' + res.status + '): ' + (data.error || 'Error');
+        refreshState();
+      });
+
+      document.getElementById('support-send').addEventListener('click', async () => {
+        const msg = document.getElementById('support-input').value;
+        document.getElementById('support-result').textContent = 'Waiting for AI support...';
+        const res = await fetch('/api/support/chat', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({ message: msg }),
+        });
+        const data = await res.json();
+        document.getElementById('support-result').textContent = res.ok ? data.reply : (data.error || 'Support error');
+        refreshState();
+      });
+
+      refreshState();
+    </script>
+  </body>
+</html>

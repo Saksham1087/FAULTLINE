@@ -1,0 +1,6 @@
+{
+  "name": "FAULTLINE",
+  "description": "Adversarial QA and self-healing swarm that maps live applications, reproduces exploits 2/2 times, patches root causes in isolated git worktrees, and re-attacks to prove fixes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
