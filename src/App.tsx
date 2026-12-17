@@ -133,9 +133,11 @@ export default function App() {
           : prev
       );
     } else if (ev.type === 'run:failed') {
+      const errMsg = String(p.error || 'Run failed');
       setRun((prev) =>
-        prev ? { ...prev, status: 'failed', errorMessage: String(p.error || 'Run failed') } : prev
+        prev ? { ...prev, status: 'failed', errorMessage: errMsg } : prev
       );
+      setActionBanner(errMsg);
     } else if (ev.type === 'node:discovered') {
       const node = p.node as StateNode;
       setNodes((prev) => (prev.some((n) => n.id === node.id) ? prev : [...prev, node]));
@@ -294,6 +296,8 @@ export default function App() {
           return;
         }
         setFindings((prev) => prev.map((f) => (f.id === findingId ? data.finding : f)));
+      } catch (err) {
+        setActionBanner(err instanceof Error ? err.message : 'Patch synthesis failed.');
       } finally {
         setBusyAction(null);
       }
@@ -315,6 +319,8 @@ export default function App() {
           return;
         }
         setFindings((prev) => prev.map((f) => (f.id === findingId ? data.finding : f)));
+      } catch (err) {
+        setActionBanner(err instanceof Error ? err.message : 'Patch application failed.');
       } finally {
         setBusyAction(null);
       }
@@ -331,9 +337,15 @@ export default function App() {
           method: 'POST',
         });
         const data = await res.json();
-        if (res.ok && data.finding) {
+        if (!res.ok) {
+          setActionBanner(data.error || 'Re-verification failed.');
+          return;
+        }
+        if (data.finding) {
           setFindings((prev) => prev.map((f) => (f.id === findingId ? data.finding : f)));
         }
+      } catch (err) {
+        setActionBanner(err instanceof Error ? err.message : 'Re-verification failed.');
       } finally {
         setBusyAction(null);
       }

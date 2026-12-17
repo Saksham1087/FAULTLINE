@@ -87,6 +87,9 @@ export const PatchProposalSchema = z.object({
   regressionTestCode: z.string(),
   model: z.string(),
   tokensUsed: z.number().nullable(),
+  inputTokens: z.number().nullable().optional(),
+  outputTokens: z.number().nullable().optional(),
+  rawResponse: z.string().optional(),
   generationLatencyMs: z.number(),
 });
 export type PatchProposal = z.infer<typeof PatchProposalSchema>;

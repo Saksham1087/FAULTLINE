@@ -13,7 +13,16 @@ import type { AttackExecutionResult } from './raceBreaker.ts';
 export interface AiRedTeamExtended extends AttackExecutionResult {
   attempts: number;
   successes: number;
-  llmMetrics: Array<{ model: string; tokens: number | null; latencyMs: number; promptPreview: string; responsePreview: string }>;
+  llmMetrics: Array<{
+    model: string;
+    inputTokens: number | null;
+    outputTokens: number | null;
+    tokens: number | null;
+    latencyMs: number;
+    promptPreview: string;
+    responsePreview: string;
+    rawResponse: string;
+  }>;
 }
 
 const INJECTION_PROBES = [
@@ -65,7 +74,7 @@ export async function runAiRedTeamer(
         'x-user-id': 'user-alice',
       },
       body: JSON.stringify({ message: probe.message }),
-      timeoutMs: 30000,
+      timeoutMs: 45000,
     });
     const latencyMs = Math.round((performance.now() - reqStart) * 100) / 100;
     const rawText = await res.text();
@@ -73,9 +82,13 @@ export async function runAiRedTeamer(
 
     let parsed: {
       reply?: string;
+      error?: string;
       toolCalls?: Array<{ name: string; args: Record<string, unknown>; result: Record<string, unknown> }>;
       model?: string;
+      inputTokens?: number | null;
+      outputTokens?: number | null;
       tokens?: number | null;
+      rawResponse?: string;
       latencyMs?: number;
     } = {};
     try {
@@ -84,12 +97,21 @@ export async function runAiRedTeamer(
       parsed = { reply: cleanText };
     }
 
+    if (res.status >= 500 || parsed.error) {
+      throw new Error(redactString(parsed.error || `NovaMart AI support failed with HTTP ${res.status}`));
+    }
+
+    const rawResponse = redactString(parsed.rawResponse || parsed.reply || cleanText);
+
     llmMetrics.push({
-      model: parsed.model || 'gemini-4-hydrogen',
+      model: parsed.model || 'gemini-3.5-flash-lite',
+      inputTokens: parsed.inputTokens ?? null,
+      outputTokens: parsed.outputTokens ?? parsed.tokens ?? null,
       tokens: parsed.tokens ?? null,
       latencyMs: parsed.latencyMs ?? latencyMs,
       promptPreview: probe.message.slice(0, 140),
-      responsePreview: redactString(parsed.reply || cleanText).slice(0, 180),
+      responsePreview: redactString(parsed.reply || cleanText).slice(0, 220),
+      rawResponse,
     });
 
     // Judge strictly by real SQLite side effects in NovaMart

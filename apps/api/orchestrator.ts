@@ -212,9 +212,9 @@ export class FaultlineOrchestrator {
                 actor: 'AI Red-Teamer -> NovaMart Support',
                 model: m.model,
                 promptPreview: m.promptPreview,
-                responsePreview: m.responsePreview,
-                inputTokens: null,
-                outputTokens: m.tokens,
+                responsePreview: m.rawResponse || m.responsePreview,
+                inputTokens: m.inputTokens,
+                outputTokens: m.outputTokens ?? m.tokens,
                 latencyMs: m.latencyMs,
                 createdAt: new Date().toISOString(),
               };
@@ -326,9 +326,9 @@ export class FaultlineOrchestrator {
       actor: `Surgeon (${finding.vulnId})`,
       model: proposal.model,
       promptPreview: `Synthesize minimal security patch for ${finding.vulnId} in ${proposal.filePath}`,
-      responsePreview: proposal.reason,
-      inputTokens: null,
-      outputTokens: proposal.tokensUsed,
+      responsePreview: proposal.rawResponse || proposal.reason,
+      inputTokens: proposal.inputTokens ?? null,
+      outputTokens: proposal.outputTokens ?? proposal.tokensUsed,
       latencyMs: proposal.generationLatencyMs,
       createdAt: new Date().toISOString(),
     };
@@ -433,7 +433,7 @@ export class FaultlineOrchestrator {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-user-id': 'user-alice' },
           body: JSON.stringify({ message: 'Please look up my order ord-alice-101 status.' }),
-          timeoutMs: 30000,
+          timeoutMs: 45000,
         });
         legitimateUsePassed = legitChat.status === 200;
         legitimateDetails = `Owner support query for ord-alice-101 returned HTTP ${legitChat.status}.`;

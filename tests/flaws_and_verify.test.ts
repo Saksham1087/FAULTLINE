@@ -85,4 +85,21 @@ describe('NovaMart Flaws & 2-of-2 Verification Integration', () => {
     expect(data.order.id).toBe('ord-alice-101');
     expect(data.order.user_id).toBe('user-alice');
   });
+
+  it('returns HTTP 503 from NovaMart support chat when GEMINI_API_KEY is unset (no fallback)', async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    try {
+      const res = await fetch(`${baseUrl}/api/support/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-user-id': 'user-alice' },
+        body: JSON.stringify({ message: 'Check my order ord-alice-101' }),
+      });
+      expect(res.status).toBe(503);
+      const data = (await res.json()) as { error?: string };
+      expect(data.error).toContain('GEMINI_API_KEY');
+    } finally {
+      if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+    }
+  });
 });

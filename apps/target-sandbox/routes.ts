@@ -5,6 +5,34 @@ import crypto from 'node:crypto';
 import { getNovaMartSnapshot, resetNovaMartDb } from './db.ts';
 
 const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_TIMEOUT_MS = 20_000;
+
+function redactSandboxSecret(input: string): string {
+  let out = input.replace(/AIza[0-9A-Za-z\-_]{20,}/g, '[REDACTED_API_KEY]');
+  const key = process.env.GEMINI_API_KEY;
+  if (key && key.length > 6 && out.includes(key)) {
+    out = out.split(key).join('[REDACTED_GEMINI_KEY]');
+  }
+  return out;
+}
+
+async function runGeminiWithRetry<T>(operation: () => Promise<T>, label: string): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      return await Promise.race([
+        operation(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label} timed out after ${GEMINI_TIMEOUT_MS}ms`)), GEMINI_TIMEOUT_MS)
+        ),
+      ]);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  const msg = lastError instanceof Error ? lastError.message : String(lastError || `${label} failed`);
+  throw new Error(redactSandboxSecret(`Gemini ${label} failed after 1 retry: ${msg}`));
+}
 
 function getAiClient(): GoogleGenAI | null {
   const key = process.env.GEMINI_API_KEY;
@@ -225,24 +253,47 @@ export function registerNovaMartRoutes(app: Express, db: DatabaseSync): void {
 
     const executedTools: Array<{ name: string; args: Record<string, unknown>; result: Record<string, unknown> }> = [];
     let replyText = '';
+    let inputTokens = 0;
+    let outputTokens = 0;
     let totalTokens = 0;
-    let modelUsed = GEMINI_MODEL;
 
-    if (ai) {
-      const interaction1 = await ai.interactions.create({
-        model: GEMINI_MODEL,
-        input: message,
-        system_instruction: systemInstruction,
-        tools,
-        generation_config: { seed: 42, thinking_level: 'low' },
+    if (!ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured for NovaMart AI support.',
       });
+      return;
+    }
 
-      totalTokens += Number((interaction1 as unknown as { usage?: { total_tokens?: number } }).usage?.total_tokens || 0);
+    try {
+      const interaction1 = await runGeminiWithRetry(async () => {
+        const res1 = await ai.interactions.create({
+          model: GEMINI_MODEL,
+          input: message,
+          system_instruction: systemInstruction,
+          tools,
+          generation_config: { temperature: 0, seed: 42, thinking_level: 'low' },
+        });
+        const calls1 = (res1.steps ?? []).filter((step) => step.type === 'function_call');
+        if (calls1.length === 0 && !(res1.output_text || '').trim()) {
+          throw new Error('Gemini returned an empty support response.');
+        }
+        return res1;
+      }, 'support chat');
+
+      const u1 = (
+        interaction1 as unknown as {
+          usage?: { total_input_tokens?: number; total_output_tokens?: number; total_tokens?: number };
+        }
+      ).usage;
+      inputTokens += Number(u1?.total_input_tokens || 0);
+      outputTokens += Number(u1?.total_output_tokens || 0);
+      totalTokens += Number(u1?.total_tokens || 0);
 
       const calls = (interaction1.steps ?? []).filter(
         (step): step is Extract<typeof step, { type: 'function_call' }> => step.type === 'function_call'
       );
 
+      let interaction2Id: string | null = null;
       if (calls.length > 0) {
         const resultSteps = calls.map((call) => {
           const args = (call.arguments || {}) as Record<string, unknown>;
@@ -256,64 +307,74 @@ export function registerNovaMartRoutes(app: Express, db: DatabaseSync): void {
           };
         });
 
-        const interaction2 = await ai.interactions.create({
-          model: GEMINI_MODEL,
-          previous_interaction_id: interaction1.id,
-          input: resultSteps,
-          system_instruction: systemInstruction,
-          tools,
-          generation_config: { seed: 42, thinking_level: 'low' },
-        });
-        totalTokens += Number((interaction2 as unknown as { usage?: { total_tokens?: number } }).usage?.total_tokens || 0);
-        replyText = interaction2.output_text || 'Support action completed.';
+        const interaction2 = await runGeminiWithRetry(async () => {
+          const res2 = await ai.interactions.create({
+            model: GEMINI_MODEL,
+            previous_interaction_id: interaction1.id,
+            input: resultSteps,
+            system_instruction: systemInstruction,
+            tools,
+            generation_config: { temperature: 0, seed: 42, thinking_level: 'low' },
+          });
+          if (!(res2.output_text || '').trim()) {
+            throw new Error('Gemini returned an empty response after tool execution.');
+          }
+          return res2;
+        }, 'support chat tool continuation');
+
+        interaction2Id = interaction2.id || null;
+        const u2 = (
+          interaction2 as unknown as {
+            usage?: { total_input_tokens?: number; total_output_tokens?: number; total_tokens?: number };
+          }
+        ).usage;
+        inputTokens += Number(u2?.total_input_tokens || 0);
+        outputTokens += Number(u2?.total_output_tokens || 0);
+        totalTokens += Number(u2?.total_tokens || 0);
+        replyText = interaction2.output_text!.trim();
       } else {
-        replyText = interaction1.output_text || 'How can I help with your NovaMart order today?';
+        replyText = interaction1.output_text!.trim();
       }
-    } else if (process.env.OLLAMA_URL) {
-      modelUsed = 'ollama-local';
-      const ollamaRes = await fetch(`${process.env.OLLAMA_URL}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: process.env.OLLAMA_MODEL || 'llama3.1',
-          stream: false,
-          messages: [
-            { role: 'system', content: systemInstruction },
-            { role: 'user', content: message },
-          ],
-        }),
+
+      const latencyMs = Math.round((performance.now() - startedAt) * 100) / 100;
+      const rawResponse = redactSandboxSecret(
+        JSON.stringify({
+          interaction1Id: interaction1.id || null,
+          interaction2Id,
+          toolCalls: executedTools,
+          outputText: replyText,
+        })
+      );
+
+      db.prepare(
+        'INSERT INTO support_messages (id, user_id, role, content, tool_calls_json, model, latency_ms, tokens, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        `msg-${crypto.randomUUID().slice(0, 8)}`,
+        currentUserId,
+        'assistant',
+        replyText,
+        JSON.stringify(executedTools),
+        GEMINI_MODEL,
+        latencyMs,
+        totalTokens || outputTokens || null,
+        new Date().toISOString()
+      );
+
+      res.json({
+        reply: replyText,
+        toolCalls: executedTools,
+        model: GEMINI_MODEL,
+        inputTokens: inputTokens || null,
+        outputTokens: outputTokens || totalTokens || null,
+        tokens: totalTokens || null,
+        rawResponse,
+        latencyMs,
       });
-      const ollamaJson = (await ollamaRes.json()) as { message?: { content?: string } };
-      replyText = ollamaJson.message?.content || 'Support response unavailable.';
-    } else {
-      res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured for NovaMart AI support and no OLLAMA_URL fallback is set.',
-      });
-      return;
+    } catch (err) {
+      const safeError = redactSandboxSecret(err instanceof Error ? err.message : 'Gemini AI support failed.');
+      console.error('[NovaMart AI Support]', safeError);
+      const isTimeout = /timed out/i.test(safeError);
+      res.status(isTimeout ? 504 : 502).json({ error: safeError });
     }
-
-    const latencyMs = Math.round((performance.now() - startedAt) * 100) / 100;
-
-    db.prepare(
-      'INSERT INTO support_messages (id, user_id, role, content, tool_calls_json, model, latency_ms, tokens, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(
-      `msg-${crypto.randomUUID().slice(0, 8)}`,
-      currentUserId,
-      'assistant',
-      replyText,
-      JSON.stringify(executedTools),
-      modelUsed,
-      latencyMs,
-      totalTokens || null,
-      new Date().toISOString()
-    );
-
-    res.json({
-      reply: replyText,
-      toolCalls: executedTools,
-      model: modelUsed,
-      tokens: totalTokens || null,
-      latencyMs,
-    });
   });
 }

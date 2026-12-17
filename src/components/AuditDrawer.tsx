@@ -14,7 +14,7 @@ const PRESET_QUERIES: Array<{ label: string; db: 'sandbox' | 'ledger'; sql: stri
   { label: 'Users (redacted tokens)', db: 'sandbox', sql: 'SELECT id, name, credit_balance, api_token FROM users' },
   { label: 'Orders', db: 'sandbox', sql: 'SELECT id, user_id, product_name, total_amount, status FROM orders' },
   { label: 'Refunds', db: 'sandbox', sql: 'SELECT id, order_id, issued_to_user_id, amount, reason FROM refunds' },
-  { label: 'LLM telemetry', db: 'ledger', sql: 'SELECT actor, model, output_tokens, latency_ms, created_at FROM llm_logs ORDER BY created_at DESC' },
+  { label: 'LLM telemetry', db: 'ledger', sql: 'SELECT actor, model, input_tokens, output_tokens, latency_ms, response_preview, created_at FROM llm_logs ORDER BY created_at DESC' },
   { label: 'Findings', db: 'ledger', sql: 'SELECT vuln_id, title, status, attempts, successes, patch_time_ms FROM findings ORDER BY vuln_id' },
 ];
 
@@ -120,12 +120,13 @@ export const AuditDrawer: React.FC<AuditDrawerProps> = ({ open, onClose, events,
                       <div className="flex items-center justify-between gap-2 font-mono-code">
                         <span className="font-semibold">{log.actor} · {log.model}</span>
                         <span className="tabular text-[var(--muted)]">
-                          {log.outputTokens !== null ? `${log.outputTokens} tok · ` : ''}
+                          {log.inputTokens !== null ? `${log.inputTokens} in / ` : ''}
+                          {log.outputTokens !== null ? `${log.outputTokens} out tok · ` : ''}
                           {log.latencyMs.toFixed(1)} ms
                         </span>
                       </div>
                       <div className="text-[var(--muted)] mt-1 truncate">Prompt: {log.promptPreview}</div>
-                      <div className="mt-0.5 truncate">Response: {log.responsePreview}</div>
+                      <div className="mt-0.5 break-words">Response: {log.responsePreview}</div>
                     </div>
                   ))}
                 </div>
